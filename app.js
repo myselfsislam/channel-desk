@@ -13,7 +13,7 @@ const say = (s, o = { weekday: "long", day: "numeric", month: "long" }) => day(s
 const num = n => Math.round(n).toLocaleString("en-GB");
 
 /* ---------- saved state (this browser only) ---------- */
-const fresh = () => ({ v: 1, start: "2026-12-21", time: "17:00", channel: "", done: { "s1:build": 1 }, posts: {}, numbers: [], calc: { mins: 4, rate: 4, goal: 1000 } });
+const fresh = () => ({ v: 1, start: "2026-12-21", time: "17:00", channel: "", done: {}, posts: {}, numbers: [], calc: { mins: 4, rate: 4, goal: 1000 } });
 const plain = o => o && typeof o === "object" && !Array.isArray(o);
 function clean(o) {
   if (!plain(o) || o.v !== 1 || !isDate(o.start)) throw Error("not a backup");
@@ -47,24 +47,24 @@ const dateOf = (s, p) => s.posts[p.id]?.date || add(s.start, p.day);
 const label = p => `${p.kind} ${p.n}`;
 const posted = (s, p) => p.on.every(k => s.posts[p.id]?.posted?.[k]);
 const begun = (s, p) => p.on.some(k => s.posts[p.id]?.posted?.[k]);
-const status = (s, p) => posted(s, p) ? "Posted" : begun(s, p) ? "Partly posted" : s.done[p.id + ":approve"] ? "Approved" : s.done[p.id + ":build"] ? "Ready to watch" : "Planned";
-const buildAsk = p => p.kind === "Short" ? `Build Short ${p.n}: "${p.hook}". Concept: ${p.concept}. Run this test first and write the script from the real result: ${p.test}.` : `Build long video ${p.n} (8-12 minutes): "${p.hook}". ${p.concept}. Test: ${p.test}.`;
+const status = (s, p) => posted(s, p) ? "Posted" : begun(s, p) ? "Partly posted" : s.done[p.id + ":approve"] ? "Approved" : p.built || s.done[p.id + ":build"] ? "Ready to watch" : "Planned";
+const buildAsk = p => p.kind !== "Long video" ? `Build Short ${p.n}: "${p.hook}". Concept: ${p.concept}. Run this test first and write the script from the real result: ${p.test}.` : `Build long video ${p.n} (8-12 minutes): "${p.hook}". ${p.concept}. Test: ${p.test}.`;
 function tasks(s) {
   const out = JOBS.map(([id, d, who, title, text]) => ({ id, date: add(s.start, d), who, title, text }));
   for (const p of POSTS) { const d = dateOf(s, p), t = (k, n, who, title, text) => out.push({ id: `${p.id}:${k}`, date: add(d, n), who, title, text, post: p });
-    t("build", p.kind === "Short" ? -4 : -6, "claude", `Test and build ${label(p)}`, buildAsk(p));
+    t("build", p.kind !== "Long video" ? -4 : -6, "claude", `Test and build ${label(p)}`, buildAsk(p));
     t("approve", -1, "you", `Watch and approve ${label(p)}`, `"${p.hook}". Watch it with sound. Check the claims match the test.`);
     t("post", 0, "you", `Post ${label(p)} at ${s.time}`, `"${p.hook}". Goes to ${p.on.map(k => PLATFORMS[k]).join(", ")}. On YouTube, switch it from private to public.`);
     t("reply", 1, "you", `Reply to comments on ${label(p)}`, "Answer every real comment. Save good questions: they are future episodes."); }
-  return out.map(t => ({ ...t, done: t.id.endsWith(":post") ? posted(s, t.post) : !!s.done[t.id] })).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  return out.map(t => ({ ...t, done: t.id.endsWith(":post") ? posted(s, t.post) : t.id.endsWith(":build") && t.post.built ? true : !!s.done[t.id] })).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 }
 function tick(id, on) {
   const [pid, kind] = id.split(":");
   change(s => { if (kind === "post") { const p = POSTS.find(p => p.id === pid), r = s.posts[pid] ??= {}; r.posted = on ? Object.fromEntries(p.on.map(k => [k, 1])) : {}; }
     else if (on) s.done[id] = 1; else delete s.done[id]; });
 }
-const caption = p => p.id === "s1" ? "Some AI lets a weaker AI write first, and the answer doesn't get worse.\n\nWe tested it on two toy models: 2.1 letters per big-model pass instead of 1.\n\nWhat should we test next?\n\n(AI voices, real experiment.)"
-  : `${p.hook}${/[?.]$/.test(p.hook) ? "" : "."}\n\nWe tested it: [add the real result]\n\n${p.ask}\n\n(AI voices, real experiment.)`;
+const caption = p => p.caption || (p.id === "s1" ? "Some AI lets a weaker AI write first, and the answer doesn't get worse.\n\nWe tested it on two toy models: 2.1 letters per big-model pass instead of 1.\n\nWhat should we test next?\n\n(AI voices, real experiment.)"
+  : `${p.hook}${/[?.]$/.test(p.hook) ? "" : "."}\n\nWe tested it: [add the real result]\n\n${p.ask}\n\n(AI voices, real experiment.)`);
 
 /* ---------- pages ---------- */
 const face = w => `<span class="face ${w}" aria-hidden="true"></span>`;
@@ -98,7 +98,7 @@ const PAGES = {
     return `<h1>What goes out, and when</h1><div class="bar"><button class="btn" data-month="-1">Previous</button><h2 aria-live="polite">${say(first, { month: "long", year: "numeric" })}</h2><button class="btn" data-month="1">Next</button><span class="soft">${inMonth} ${inMonth === 1 ? "video" : "videos"}</span><button class="btn" data-ics>Add all to my calendar app</button></div>
       <div class="month">${grid}</div><ul class="daylist">${list || "<li style='display:block'>No videos this month.</li>"}</ul>
       <div class="bar key">${Object.entries(PILLARS).map(([k, v]) => `<span><i class="${k}"></i>${v}</span>`).join("")}</div>
-      <p>Two Shorts a week and a long video every second Sunday. ${s.time} is a starting guess: once YouTube Studio shows when your viewers are online, change it in Settings.</p>`;
+      <p>Three Shorts a week, basics first, and a long video about every two weeks. ${s.time} is a starting guess: once YouTube Studio shows when your viewers are online, change it in Settings.</p>`;
   },
   plan(s) {
     const n = gap(s.start, today()), all = tasks(s);
@@ -145,14 +145,14 @@ function draw(focusId) {
 /* ---------- one video ---------- */
 let openId = null;
 function openPost(id) {
-  const s = load(), p = POSTS.find(p => p.id === id), r = s.posts[id] || {}, ep = String(p.n).padStart(3, "0"); openId = id;
+  const s = load(), p = POSTS.find(p => p.id === id), r = s.posts[id] || {}, ep = p.ep; openId = id;
   $("#dlg").innerHTML = `<div class="dtop ${p.pillar}"><div><p>${label(p)}, ${PILLARS[p.pillar].toLowerCase()}</p><h2 id="dt">${esc(p.hook)}</h2></div><button class="btn" data-close>Close</button></div>
    <div class="dbody"><dl><div><dt>Concept</dt><dd>${esc(p.concept)}</dd></div><div><dt>The test</dt><dd>${esc(p.test)}</dd></div></dl>
    <label class="field">Posting date<input type="date" id="pdate" value="${dateOf(s, p)}" data-pdate></label>
-   <div><h3>Progress</h3><div class="checks">${[["build", "Built"], ["approve", "Approved"]].map(([k, n]) => `<label><input type="checkbox" data-task="${id}:${k}" ${s.done[`${id}:${k}`] ? "checked" : ""}>${n}</label>`).join("")}${p.on.map(k => `<label><input type="checkbox" data-posted="${k}" ${r.posted?.[k] ? "checked" : ""}>Posted on ${PLATFORMS[k]}</label>`).join("")}</div></div>
-   <div><h3>${p.id === "s1" ? "Caption" : "Draft caption"}</h3><pre>${esc(caption(p))}</pre><button class="btn" data-copy="${esc(caption(p))}">Copy caption</button></div>
-   <div><h3>Ask Claude to build it</h3><pre>${esc(buildAsk(p))}</pre><button class="btn" data-copy="${esc(buildAsk(p))}">Copy request for Claude</button></div>
-   <div>${p.kind === "Short" ? `<h3>Post it from the studio folder</h3><pre>.venv/bin/python studio.py approve ${ep}\n.venv/bin/python studio.py publish ${ep} --live</pre>` : `<h3>The studio can't make long videos yet</h3><p>That job is on the plan for Day 5. Ask Claude for it first.</p>`}</div>
+   <div><h3>Progress</h3><div class="checks">${[["build", "Built"], ["approve", "Approved"]].map(([k, n]) => `<label><input type="checkbox" data-task="${id}:${k}" ${k === "build" && p.built ? "checked disabled" : s.done[`${id}:${k}`] ? "checked" : ""}>${n}</label>`).join("")}${p.on.map(k => `<label><input type="checkbox" data-posted="${k}" ${r.posted?.[k] ? "checked" : ""}>Posted on ${PLATFORMS[k]}</label>`).join("")}</div></div>
+   <div><h3>${p.built ? "Caption" : "Draft caption"}</h3><pre>${esc(caption(p))}</pre><button class="btn" data-copy="${esc(caption(p))}">Copy caption</button></div>
+   ${p.built ? "" : `<div><h3>Ask Claude to build it</h3><pre>${esc(buildAsk(p))}</pre><button class="btn" data-copy="${esc(buildAsk(p))}">Copy request for Claude</button></div>`}
+   <div>${p.kind !== "Long video" ? `<h3>Post it from the studio folder</h3><pre>.venv/bin/python studio.py approve ${ep}\n.venv/bin/python studio.py publish ${ep} --live</pre>` : `<h3>The studio can't make long videos yet</h3><p>That job is on the plan for Day 5. Ask Claude for it first.</p>`}</div>
    <label class="field">Notes<textarea id="notes" rows="4" maxlength="5000" data-notes>${esc(r.notes)}</textarea></label></div>`;
   if (!$("#dlg").open) $("#dlg").showModal(); $("#dlg").scrollTop = 0;
 }
